@@ -63,6 +63,17 @@
       </div>
     </section>
 
+    <section class="mode-band" aria-label="当前对局模式">
+      <div class="mode-band-inner">
+        <div class="mode-summary">
+          <span class="mode-pill" id="modePill">人机对弈</span>
+          <span class="mode-pill is-secondary" id="difficultyPill">AI 标准</span>
+          <span class="mode-detail" id="modeDetail">人员执红 · 红方先行</span>
+        </div>
+        <span class="mode-shortcuts">Enter 掷骰 · U 悔棋 · N 新局</span>
+      </div>
+    </section>
+
     <main class="workspace">
       <div class="game-layout">
         <section class="board-column" aria-label="对弈棋盘">
@@ -178,7 +189,47 @@
                 <span id="rollButtonText">掷骰</span>
               </button>
 
-              <div class="turn-actions">
+              <p class="control-hint" id="controlHint">等待你掷骰。</p>
+
+              <div class="ai-control" id="aiControlBar" hidden>
+                <div class="ai-control-head">
+                  <span>AI 自动对弈</span>
+                  <strong id="aiRunState">自动进行中</strong>
+                </div>
+                <div class="ai-control-actions">
+                  <button class="btn btn-compact" id="aiPauseButton" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M8 5v14"></path>
+                      <path d="M16 5v14"></path>
+                    </svg>
+                    <span id="aiPauseButtonText">暂停</span>
+                  </button>
+                  <button class="btn btn-compact" id="aiStepButton" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m5 4 10 8-10 8V4z"></path>
+                      <path d="M19 5v14"></path>
+                    </svg>
+                    <span>单步</span>
+                  </button>
+                  <label class="compact-select" for="aiSpeedSelect">
+                    <span>节奏</span>
+                    <select id="aiSpeedSelect">
+                      <option value="slow">慢速</option>
+                      <option value="normal" selected>标准</option>
+                      <option value="fast">快速</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div class="turn-actions turn-actions-three">
+                <button class="btn" id="undoButton" type="button" title="悔棋（快捷键 U）" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 14 4 9l5-5"></path>
+                    <path d="M4 9h10a6 6 0 0 1 0 12h-3"></path>
+                  </svg>
+                  <span>悔棋</span>
+                </button>
                 <button class="btn" id="newGameButton" type="button">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="3" y="3" width="18" height="18" rx="2"></rect>
@@ -188,12 +239,12 @@
                   </svg>
                   <span>新局</span>
                 </button>
-                <button class="btn" id="restartButton" type="button">
+                <button class="btn" id="restartButton" type="button" title="按当前设置重新开始">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
                     <path d="M3 3v5h5"></path>
                   </svg>
-                  <span>重新开始</span>
+                  <span>重开</span>
                 </button>
               </div>
 
@@ -299,7 +350,34 @@
 
       <div class="modal-body">
         <fieldset class="form-section">
-          <legend>执子阵营</legend>
+          <legend>对局模式</legend>
+          <div class="mode-picker">
+            <label class="choice-option">
+              <input type="radio" name="gameMode" value="pve" checked>
+              <span class="choice-box">
+                <strong>人机对弈</strong>
+                <small>人员对阵搜索 AI</small>
+              </span>
+            </label>
+            <label class="choice-option">
+              <input type="radio" name="gameMode" value="pvp">
+              <span class="choice-box">
+                <strong>双人对弈</strong>
+                <small>红蓝双方轮流操作</small>
+              </span>
+            </label>
+            <label class="choice-option">
+              <input type="radio" name="gameMode" value="aiai">
+              <span class="choice-box">
+                <strong>AI 对弈</strong>
+                <small>双方 AI 自动演示</small>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="form-section form-section-spaced" id="sideSection">
+          <legend id="sideLegend">执子阵营</legend>
           <div class="side-picker">
             <label class="side-option">
               <input type="radio" name="humanColor" value="0" checked>
@@ -307,7 +385,7 @@
                 <i class="mini-piece red" aria-hidden="true">R</i>
                 <span>
                   <strong>红方</strong>
-                  <small>人员执子 · 先手</small>
+                  <small id="redSideHint">人员执子 · 先手</small>
                 </span>
               </span>
             </label>
@@ -317,17 +395,45 @@
                 <i class="mini-piece blue" aria-hidden="true">B</i>
                 <span>
                   <strong>蓝方</strong>
-                  <small>人员执子 · 后手</small>
+                  <small id="blueSideHint">人员执子 · 后手</small>
                 </span>
               </span>
             </label>
           </div>
         </fieldset>
 
-        <div class="layout-editor">
+        <fieldset class="form-section form-section-spaced" id="difficultySection">
+          <legend>AI 难度</legend>
+          <p class="section-note" id="difficultyNote">难度会直接改变期望搜索的深度、节点预算与时间上限。</p>
+          <div class="difficulty-picker">
+            <label class="choice-option">
+              <input type="radio" name="aiDifficulty" value="easy">
+              <span class="choice-box">
+                <strong>入门</strong>
+                <small>2 层 · 25,000 节点</small>
+              </span>
+            </label>
+            <label class="choice-option">
+              <input type="radio" name="aiDifficulty" value="standard" checked>
+              <span class="choice-box">
+                <strong>标准</strong>
+                <small>4 层 · 300,000 节点</small>
+              </span>
+            </label>
+            <label class="choice-option">
+              <input type="radio" name="aiDifficulty" value="hard">
+              <span class="choice-box">
+                <strong>挑战</strong>
+                <small>5 层 · 700,000 节点</small>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="layout-editor" id="layoutEditor">
           <fieldset class="form-section">
-            <legend>出发区编号布局</legend>
-            <p class="section-note">六个格子依次对应本方六个出发位置，选择重复编号时会自动交换。</p>
+            <legend id="layoutLegend">人员方出发区编号布局</legend>
+            <p class="section-note" id="layoutNote">六个格子依次对应所选一方六个出发位置，选择重复编号时会自动交换。</p>
             <div class="layout-slots" id="layoutSlots"></div>
             <div class="layout-actions">
               <button class="btn btn-compact" id="defaultLayoutButton" type="button">
@@ -418,8 +524,24 @@
             <p>对局进行中会自动写入浏览器本地存档，重新打开页面可继续。手动“保存”会导出 <code>einstein_save.txt</code>，“读取”可严格校验并恢复该格式。终局不可保存。</p>
           </section>
           <section class="help-item">
-            <h3>AI 引擎</h3>
-            <p>浏览器 AI 与 Botzone C 版使用相同的评估权重、局面评分和期望搜索。默认深度 4，节点上限 300,000，时间上限 0.6 秒，并优先选择直接制胜落点。</p>
+            <h3>对弈模式</h3>
+            <p>支持人机对弈、双人对弈和 AI 对弈。人机模式由你选择执子阵营；双人模式由两名玩家轮流操作并分别设置红蓝布局；AI 对弈由红蓝双方 AI 自动演示。</p>
+          </section>
+          <section class="help-item">
+            <h3>难度与悔棋</h3>
+            <p>AI 提供入门、标准、挑战三档难度，分别调整搜索深度、节点预算和时间上限。悔棋会撤销上一步；人机模式会连续回退到你先前的掷骰前状态，AI 对弈悔棋后会自动暂停。</p>
+          </section>
+          <section class="help-item">
+            <h3>AI 对弈控制</h3>
+            <p>AI 对弈可随时暂停或继续，并可调节慢速、标准、快速三档节奏。“单步”只执行一个动作：等待掷骰时仅掷骰，等待走子时仅搜索并走一步。</p>
+          </section>
+          <section class="help-item">
+            <h3>浏览器搜索</h3>
+            <p>浏览器 AI 与 Botzone C 版使用相同的固定评估权重、局面评分和期望搜索，并优先选择直接制胜落点。搜索优先在 Web Worker 中运行，环境不支持时自动回退到页面同步搜索。</p>
+          </section>
+          <section class="help-item">
+            <h3>快捷键</h3>
+            <p>对局页面未打开弹窗且焦点不在输入控件时，可使用 <code>Enter</code> 掷骰、<code>U</code> 悔棋、<code>N</code> 新局、<code>S</code> 保存、<code>L</code> 读取。</p>
           </section>
         </div>
       </div>

@@ -12,12 +12,21 @@
   var WAIT_MOVE = Engine.PHASE_WAIT_MOVE;
   var GAME_OVER = Engine.PHASE_GAME_OVER;
   var BOARD_SIZE = Engine.BOARD_SIZE;
+  var GAME_MODE_PVE = Engine.GAME_MODE_PVE;
+  var GAME_MODE_PVP = Engine.GAME_MODE_PVP;
+  var GAME_MODE_AIAI = Engine.GAME_MODE_AIAI;
 
   var SAVE_KEY = "einstein_tactical_save_v1";
+  var META_KEY = "einstein_tactical_meta_v1";
   var SAVE_FILE_NAME = "einstein_save.txt";
   var ROLL_DELAY_MS = 280;
-  var AI_ROLL_DELAY_MS = 420;
-  var AI_PAINT_DELAY_MS = 55;
+  var UNDO_LIMIT = 200;
+
+  var AI_SPEED_TIMINGS = {
+    slow: { rollDelay: 850, paintDelay: 160 },
+    normal: { rollDelay: 420, paintDelay: 55 },
+    fast: { rollDelay: 140, paintDelay: 20 }
+  };
 
   var WEIGHT_LABELS = {
     piece_base: "棋子基础价值",
@@ -59,12 +68,23 @@
     liveStatus: $("liveStatus"),
     statusDot: $("statusDot"),
     turnBadge: $("turnBadge"),
+    modePill: $("modePill"),
+    difficultyPill: $("difficultyPill"),
+    modeDetail: $("modeDetail"),
     diceLabel: $("diceLabel"),
     allowedText: $("allowedText"),
     diceDie: $("diceDie"),
     allowedChips: $("allowedChips"),
     rollButton: $("rollButton"),
     rollButtonText: $("rollButtonText"),
+    controlHint: $("controlHint"),
+    aiControlBar: $("aiControlBar"),
+    aiRunState: $("aiRunState"),
+    aiPauseButton: $("aiPauseButton"),
+    aiPauseButtonText: $("aiPauseButtonText"),
+    aiStepButton: $("aiStepButton"),
+    aiSpeedSelect: $("aiSpeedSelect"),
+    undoButton: $("undoButton"),
     newGameButton: $("newGameButton"),
     restartButton: $("restartButton"),
     saveButton: $("saveButton"),
@@ -85,6 +105,15 @@
     closeNewGameButton: $("closeNewGameButton"),
     cancelNewGameButton: $("cancelNewGameButton"),
     startGameButton: $("startGameButton"),
+    sideSection: $("sideSection"),
+    sideLegend: $("sideLegend"),
+    redSideHint: $("redSideHint"),
+    blueSideHint: $("blueSideHint"),
+    difficultySection: $("difficultySection"),
+    difficultyNote: $("difficultyNote"),
+    layoutEditor: $("layoutEditor"),
+    layoutLegend: $("layoutLegend"),
+    layoutNote: $("layoutNote"),
     layoutSlots: $("layoutSlots"),
     previewBoard: $("previewBoard"),
     previewCode: $("previewCode"),
@@ -102,8 +131,19 @@
   var humanColorInputs = Array.prototype.slice.call(
     document.querySelectorAll('input[name="humanColor"]')
   );
+  var gameModeInputs = Array.prototype.slice.call(
+    document.querySelectorAll('input[name="gameMode"]')
+  );
+  var aiDifficultyInputs = Array.prototype.slice.call(
+    document.querySelectorAll('input[name="aiDifficulty"]')
+  );
 
   var state = null;
+  var gameMode = GAME_MODE_PVE;
+  var aiDifficulty = "standard";
+  var aiSpeed = "normal";
+  var aiPaused = false;
+  var undoStack = [];
   var boardCells = [];
   var selectedPiece = null;
   var legalMoves = [];
@@ -113,10 +153,16 @@
   var pendingTimer = null;
   var pendingFrame = null;
   var diceAnimationTimer = null;
+  var aiWorker = null;
+  var aiRequestSerial = 0;
+  var aiWorkerUnavailable = false;
   var asyncGeneration = 0;
-  var currentHumanLayout = [1, 2, 3, 4, 5, 6];
-  var dialogLayout = [1, 2, 3, 4, 5, 6];
-  var dialogOriginalLayout = [1, 2, 3, 4, 5, 6];
+  var currentRedLayout = [1, 2, 3, 4, 5, 6];
+  var currentBlueLayout = [5, 4, 3, 2, 1, 6];
+  var dialogRedLayout = [1, 2, 3, 4, 5, 6];
+  var dialogBlueLayout = [5, 4, 3, 2, 1, 6];
+  var dialogOriginalRedLayout = [1, 2, 3, 4, 5, 6];
+  var dialogOriginalBlueLayout = [5, 4, 3, 2, 1, 6];
   var lastAiInfo = null;
   var storageUsable = true;
 
@@ -192,8 +238,49 @@
     return color === BLUE ? "blue" : "red";
   }
 
+  function normalizeGameMode(value) {
+    if (value === GAME_MODE_PVP || value === GAME_MODE_AIAI) {
+      return value;
+    }
+    return GAME_MODE_PVE;
+  }
+
+  function normalizeAiDifficulty(value) {
+    return Object.prototype.hasOwnProperty.call(
+      Engine.AI_DIFFICULTIES,
+      value
+    ) ? value : "standard";
+  }
+
+  function normalizeAiSpeed(value) {
+    return Object.prototype.hasOwnProperty.call(
+      AI_SPEED_TIMINGS,
+      value
+    ) ? value : "normal";
+  }
+
+  function normalizeColor(value) {
+    return Number(value) === BLUE ? BLUE : RED;
+  }
+
   function roleLabel(color) {
+    if (gameMode === GAME_MODE_PVP) {
+      return "人员";
+    }
+    if (gameMode === GAME_MODE_AIAI) {
+      return "AI";
+    }
     return state && color === state.humanColor ? "人员" : "计算机";
+  }
+
+  function actionActorLabel(color) {
+    if (gameMode === GAME_MODE_PVP) {
+      return colorChinese(color);
+    }
+    if (gameMode === GAME_MODE_AIAI) {
+      return colorChinese(color) + " AI";
+    }
+    return state && color === state.humanColor ? "你" : "计算机";
   }
 
   function layoutCopy(layout) {
@@ -216,19 +303,135 @@
     return true;
   }
 
-  function layoutFromState(sourceState) {
-    if (!sourceState) {
-      return [1, 2, 3, 4, 5, 6];
-    }
-    var code = sourceState.humanColor === BLUE
-      ? sourceState.blueLayoutCode
-      : sourceState.redLayoutCode;
+  function fixedLayout(color) {
+    var decoded = Engine.layoutDecode(Engine.chooseLayout(color));
+    return decoded || [1, 2, 3, 4, 5, 6];
+  }
+
+  function layoutFromCode(code) {
     var decoded = Engine.layoutDecode(code);
     return decoded || [1, 2, 3, 4, 5, 6];
   }
 
-  function syncCurrentHumanLayout() {
-    currentHumanLayout = layoutFromState(state);
+  function layoutFromStateColor(sourceState, color) {
+    if (!sourceState) {
+      return color === BLUE
+        ? fixedLayout(BLUE)
+        : [1, 2, 3, 4, 5, 6];
+    }
+    var code = color === BLUE
+      ? sourceState.blueLayoutCode
+      : sourceState.redLayoutCode;
+    return layoutFromCode(code);
+  }
+
+  function syncCurrentLayouts() {
+    currentRedLayout = layoutFromStateColor(state, RED);
+    currentBlueLayout = layoutFromStateColor(state, BLUE);
+  }
+
+  function normalizedGameSettings(options) {
+    var source = options || {};
+    var mode = normalizeGameMode(source.gameMode);
+    var difficulty = normalizeAiDifficulty(source.aiDifficulty);
+    var speed = normalizeAiSpeed(source.aiSpeed);
+    var humanColor = normalizeColor(source.humanColor);
+    var hasRed = isLayoutPermutation(source.redLayout);
+    var hasBlue = isLayoutPermutation(source.blueLayout);
+    var redLayout = hasRed
+      ? layoutCopy(source.redLayout)
+      : [1, 2, 3, 4, 5, 6];
+    var blueLayout = hasBlue
+      ? layoutCopy(source.blueLayout)
+      : fixedLayout(BLUE);
+
+    if (mode === GAME_MODE_PVE) {
+      if (humanColor === RED) {
+        blueLayout = fixedLayout(BLUE);
+      } else {
+        redLayout = fixedLayout(RED);
+      }
+    } else if (mode === GAME_MODE_AIAI) {
+      redLayout = fixedLayout(RED);
+      blueLayout = fixedLayout(BLUE);
+    }
+
+    return {
+      gameMode: mode,
+      aiDifficulty: difficulty,
+      aiSpeed: speed,
+      humanColor: humanColor,
+      redLayout: redLayout,
+      blueLayout: blueLayout
+    };
+  }
+
+  function cloneStateSnapshot(source) {
+    return {
+      board: {
+        cells: Int8Array.from(source.board.cells),
+        currentPlayer: source.board.currentPlayer
+      },
+      humanColor: source.humanColor,
+      phase: source.phase,
+      dice: source.dice,
+      winner: source.winner,
+      turnNumber: source.turnNumber,
+      redLayoutCode: source.redLayoutCode,
+      blueLayoutCode: source.blueLayoutCode,
+      lastMove: source.lastMove
+        ? {
+            fromRow: source.lastMove.fromRow,
+            fromCol: source.lastMove.fromCol,
+            toRow: source.lastMove.toRow,
+            toCol: source.lastMove.toCol
+          }
+        : null,
+      winReason: source.winReason,
+      history: Array.isArray(source.history)
+        ? source.history.map(function (item) {
+            return Object.assign({}, item);
+          })
+        : []
+    };
+  }
+
+  function pushUndoSnapshot() {
+    if (!state) {
+      return false;
+    }
+    undoStack.push(cloneStateSnapshot(state));
+    if (undoStack.length > UNDO_LIMIT) {
+      undoStack.splice(0, undoStack.length - UNDO_LIMIT);
+    }
+    return true;
+  }
+
+  function findUndoTargetIndex() {
+    if (
+      !state ||
+      state.phase === GAME_OVER ||
+      undoStack.length === 0
+    ) {
+      return -1;
+    }
+    if (gameMode !== GAME_MODE_PVE) {
+      return undoStack.length - 1;
+    }
+    for (var i = undoStack.length - 1; i >= 0; i -= 1) {
+      var snapshot = undoStack[i];
+      if (
+        snapshot.board.currentPlayer === snapshot.humanColor &&
+        snapshot.phase === WAIT_ROLL
+      ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function canUndo() {
+    return findUndoTargetIndex() >= 0;
   }
 
   function getStorage() {
@@ -284,7 +487,67 @@
     }
   }
 
+  function readStoredMeta() {
+    var storage = getStorage();
+    if (!storage) {
+      return null;
+    }
+    try {
+      var raw = storage.getItem(META_KEY);
+      if (!raw) {
+        return null;
+      }
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") {
+        return null;
+      }
+      return {
+        gameMode: normalizeGameMode(parsed.gameMode),
+        aiDifficulty: normalizeAiDifficulty(parsed.aiDifficulty),
+        aiSpeed: normalizeAiSpeed(parsed.aiSpeed),
+        humanColor: normalizeColor(parsed.humanColor),
+        redLayout: isLayoutPermutation(parsed.redLayout)
+          ? layoutCopy(parsed.redLayout)
+          : null,
+        blueLayout: isLayoutPermutation(parsed.blueLayout)
+          ? layoutCopy(parsed.blueLayout)
+          : null
+      };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function persistRuntimeMeta() {
+    var storage = getStorage();
+    if (!storage) {
+      return false;
+    }
+    var redLayout = state
+      ? layoutFromStateColor(state, RED)
+      : layoutCopy(currentRedLayout);
+    var blueLayout = state
+      ? layoutFromStateColor(state, BLUE)
+      : layoutCopy(currentBlueLayout);
+    var meta = {
+      gameMode: gameMode,
+      aiDifficulty: aiDifficulty,
+      aiSpeed: aiSpeed,
+      humanColor: state ? state.humanColor : RED,
+      redLayout: redLayout,
+      blueLayout: blueLayout
+    };
+    try {
+      storage.setItem(META_KEY, JSON.stringify(meta));
+      return true;
+    } catch (error) {
+      storageUsable = false;
+      return false;
+    }
+  }
+
   function writeAutosave() {
+    persistRuntimeMeta();
     if (!state) {
       return;
     }
@@ -346,6 +609,7 @@
       window.cancelAnimationFrame(pendingFrame);
       pendingFrame = null;
     }
+    detachAiWorker();
     stopDiceAnimation();
     aiThinking = false;
     isRolling = false;
@@ -373,11 +637,37 @@
     }, 65);
   }
 
+  function isHumanControlledColor(color) {
+    if (gameMode === GAME_MODE_PVP) {
+      return true;
+    }
+    if (gameMode === GAME_MODE_AIAI) {
+      return false;
+    }
+    return Boolean(state && color === state.humanColor);
+  }
+
+  function isAiControlledColor(color) {
+    return !isHumanControlledColor(color);
+  }
+
+  function isCurrentAiTurn() {
+    return Boolean(
+      state &&
+      state.phase !== GAME_OVER &&
+      isAiControlledColor(state.board.currentPlayer)
+    );
+  }
+
+  function currentAiTiming() {
+    return AI_SPEED_TIMINGS[aiSpeed] || AI_SPEED_TIMINGS.normal;
+  }
+
   function canHumanRoll() {
     return Boolean(
       state &&
       state.phase === WAIT_ROLL &&
-      state.board.currentPlayer === state.humanColor &&
+      isHumanControlledColor(state.board.currentPlayer) &&
       !aiThinking &&
       !isRolling
     );
@@ -387,7 +677,7 @@
     return Boolean(
       state &&
       state.phase === WAIT_MOVE &&
-      state.board.currentPlayer === state.humanColor &&
+      isHumanControlledColor(state.board.currentPlayer) &&
       !aiThinking &&
       !isRolling
     );
@@ -670,7 +960,8 @@
     if (state.phase === GAME_OVER) {
       return {
         phase: "终局",
-        live: colorChinese(state.winner) + "获胜 · " +
+        live: colorChinese(state.winner) +
+          (gameMode === GAME_MODE_AIAI ? " AI" : "") + "获胜 · " +
           (state.winReason === "corner" ? "抵达目标角" : "对方棋子全灭"),
         thinking: false,
         over: true
@@ -678,6 +969,8 @@
     }
 
     var active = state.board.currentPlayer;
+    var humanTurn = isHumanControlledColor(active);
+    var actor = actionActorLabel(active);
     if (isRolling) {
       return {
         phase: "骰子滚动中",
@@ -686,18 +979,28 @@
         over: false
       };
     }
-    if (active !== state.humanColor) {
+    if (!humanTurn) {
+      if (gameMode === GAME_MODE_AIAI && aiPaused) {
+        return {
+          phase: aiThinking ? "AI 单步执行中" : "AI 对弈已暂停",
+          live: aiThinking
+            ? actor + "正在执行单步操作"
+            : "AI 对弈已暂停，可继续自动对弈或执行单步",
+          thinking: aiThinking,
+          over: false
+        };
+      }
       if (state.phase === WAIT_ROLL) {
         return {
-          phase: "计算机准备掷骰",
-          live: "计算机正在准备掷骰",
+          phase: actor + "准备掷骰",
+          live: actor + "正在准备掷骰",
           thinking: true,
           over: false
         };
       }
       return {
-        phase: "计算机思考中",
-        live: "计算机正在搜索最佳落点",
+        phase: actor + "思考中",
+        live: actor + "正在搜索最佳落点",
         thinking: true,
         over: false
       };
@@ -705,7 +1008,9 @@
     if (state.phase === WAIT_ROLL) {
       return {
         phase: "等待掷骰",
-        live: "等待你掷骰",
+        live: gameMode === GAME_MODE_PVP
+          ? "等待" + colorChinese(active) + "掷骰"
+          : "等待你掷骰",
         thinking: false,
         over: false
       };
@@ -719,16 +1024,24 @@
     if (selectedPiece) {
       return {
         phase: "已选 " + selectedPiece.number + " 号",
-        live: "请选择 " + selectedPiece.number + " 号棋子的落点",
+        live: (gameMode === GAME_MODE_PVP
+          ? colorChinese(active) + "请选择 "
+          : "请选择 ") +
+          selectedPiece.number + " 号棋子的落点",
         thinking: false,
         over: false
       };
     }
+    var prefix = gameMode === GAME_MODE_PVP
+      ? colorChinese(active) + "请"
+      : "请";
     return {
       phase: "等待选子",
-      live: allowed.length === 1
-        ? "请移动 " + allowed[0] + " 号棋子"
-        : "请选择 " + allowed.join(" 或 ") + " 号棋子",
+      live: allowed.length === 0
+        ? "当前没有可移动的棋子"
+        : allowed.length === 1
+          ? prefix + "移动 " + allowed[0] + " 号棋子"
+          : prefix + "选择 " + allowed.join(" 或 ") + " 号棋子",
       thinking: false,
       over: false
     };
@@ -737,10 +1050,9 @@
   function renderHud() {
     var active = state.board.currentPlayer;
     var ongoing = state.phase !== GAME_OVER;
-    var redHuman = state.humanColor === RED;
 
-    refs.redRole.textContent = redHuman ? "人员" : "计算机";
-    refs.blueRole.textContent = redHuman ? "计算机" : "人员";
+    refs.redRole.textContent = roleLabel(RED);
+    refs.blueRole.textContent = roleLabel(BLUE);
     refs.redSurvivors.textContent = String(
       Engine.countPieces(state.board, RED)
     );
@@ -755,6 +1067,25 @@
       "布局 " + padThree(state.redLayoutCode) +
       " / " + padThree(state.blueLayoutCode);
 
+    var difficulty = Engine.aiDifficultyConfig(aiDifficulty);
+    if (gameMode === GAME_MODE_PVP) {
+      refs.modePill.textContent = "双人对弈";
+      refs.difficultyPill.hidden = true;
+      refs.modeDetail.textContent = "红蓝双方轮流操作 · 红方先行";
+    } else if (gameMode === GAME_MODE_AIAI) {
+      refs.modePill.textContent = "AI 对弈";
+      refs.difficultyPill.hidden = false;
+      refs.difficultyPill.textContent = "AI " + difficulty.label;
+      refs.modeDetail.textContent =
+        "红蓝 AI 自动对弈 · 红方先行";
+    } else {
+      refs.modePill.textContent = "人机对弈";
+      refs.difficultyPill.hidden = false;
+      refs.difficultyPill.textContent = "AI " + difficulty.label;
+      refs.modeDetail.textContent =
+        "你执" + colorChinese(state.humanColor) + " · 红方先行";
+    }
+
     var turnStatus = currentTurnStatus();
     refs.liveStatus.textContent = turnStatus.live;
     refs.turnPhase.textContent = turnStatus.phase;
@@ -763,7 +1094,10 @@
 
     if (ongoing) {
       var activeClass = colorClass(active);
-      refs.turnEyebrow.textContent = Engine.colorName(active) + " TO MOVE";
+      refs.turnEyebrow.textContent =
+        Engine.colorName(active) +
+        (gameMode === GAME_MODE_AIAI ? " AI" : "") +
+        " TO MOVE";
       refs.turnHeadline.textContent = colorChinese(active) + "回合";
       refs.turnDot.dataset.color = activeClass;
       refs.statusDot.dataset.color = activeClass;
@@ -804,6 +1138,8 @@
     var diceText = "待掷骰";
     var showDice = false;
     var diceValue = state.dice;
+    var activeAi = isCurrentAiTurn();
+    var activeHuman = isHumanControlledColor(active);
 
     if (state.phase === GAME_OVER) {
       diceText = "终局";
@@ -856,28 +1192,87 @@
     var disabled = true;
     var text = "掷骰";
     var thinking = false;
+    var hint = "";
 
     if (state.phase === GAME_OVER) {
       text = "对局结束";
+      hint = "对局已经结束，可同设置再战或开始新局。";
     } else if (isRolling) {
       text = "掷骰中";
       thinking = true;
-    } else if (active !== state.humanColor) {
+      hint = "骰子停止后请选择合法棋子。";
+    } else if (activeAi) {
       disabled = true;
-      thinking = true;
-      text = state.phase === WAIT_ROLL ? "计算机掷骰" : "计算机思考中";
+      if (gameMode === GAME_MODE_AIAI && aiPaused) {
+        thinking = aiThinking;
+        if (aiThinking) {
+          text = "单步执行中";
+          hint = actionActorLabel(active) + "正在执行单步操作。";
+        } else {
+          text = "AI 已暂停";
+          hint = state.phase === WAIT_ROLL
+            ? "已暂停，点击“继续”恢复自动对弈，或点击“单步”只掷骰。"
+            : "已暂停，点击“继续”恢复自动对弈，或点击“单步”搜索并走一步。";
+        }
+      } else {
+        thinking = true;
+        var aiName = gameMode === GAME_MODE_PVE
+          ? "计算机"
+          : colorChinese(active) + " AI";
+        text = state.phase === WAIT_ROLL
+          ? aiName + "掷骰"
+          : aiName + "思考中";
+        hint = state.phase === WAIT_ROLL
+          ? aiName + "正在准备掷骰。"
+          : aiName + "正在搜索最佳落点。";
+      }
     } else if (state.phase === WAIT_ROLL) {
       disabled = false;
       text = "掷骰";
+      hint = activeHuman && gameMode === GAME_MODE_PVP
+        ? "轮到" + colorChinese(active) + "掷骰。"
+        : "等待你掷骰。";
     } else {
       disabled = true;
       text = "请选择落点";
+      if (selectedPiece) {
+        hint = "已选择 " + selectedPiece.number +
+          " 号棋子，请点击高亮落点。";
+      } else {
+        hint = allowed.length > 0
+          ? "请选择 " + allowed.join(" 或 ") + " 号棋子并移动到高亮格。"
+          : "当前没有可移动的棋子。";
+      }
     }
 
     refs.rollButton.disabled = disabled;
     refs.rollButton.classList.toggle("is-thinking", thinking);
     refs.rollButton.setAttribute("aria-busy", thinking ? "true" : "false");
     refs.rollButtonText.textContent = text;
+    refs.controlHint.textContent = hint;
+
+    var isAiDemo = gameMode === GAME_MODE_AIAI;
+    var terminal = state.phase === GAME_OVER;
+    refs.aiControlBar.hidden = !isAiDemo;
+    refs.aiSpeedSelect.value = aiSpeed;
+    refs.aiPauseButton.disabled = !isAiDemo || terminal;
+    refs.aiPauseButtonText.textContent = aiPaused ? "继续" : "暂停";
+    refs.aiRunState.textContent = terminal
+      ? "对局结束"
+      : aiPaused
+        ? (aiThinking ? "单步执行中" : "已暂停")
+        : "自动进行中";
+    refs.aiStepButton.disabled = !(
+      isAiDemo &&
+      aiPaused &&
+      !terminal &&
+      !aiThinking &&
+      pendingTimer === null &&
+      pendingFrame === null &&
+      !isRolling
+    );
+    refs.undoButton.disabled = !canUndo();
+
   }
 
   function capturedDescription(captured, moverColor) {
@@ -990,10 +1385,16 @@
         copy.appendChild(detail);
 
         var actor = document.createElement("span");
-        var isHumanMove = move.player === state.humanColor;
+        var isHumanMove = isHumanControlledColor(move.player);
         actor.className = "move-actor " +
           (isHumanMove ? "is-human" : "is-computer");
-        actor.textContent = isHumanMove ? "人员" : "电脑";
+        if (gameMode === GAME_MODE_PVP) {
+          actor.textContent = colorChinese(move.player);
+        } else if (gameMode === GAME_MODE_AIAI) {
+          actor.textContent = colorChinese(move.player) + " AI";
+        } else {
+          actor.textContent = isHumanMove ? "人员" : "电脑";
+        }
 
         item.appendChild(index);
         item.appendChild(dot);
@@ -1008,14 +1409,16 @@
   }
 
   function renderAiStats() {
+    var difficulty = Engine.aiDifficultyConfig(aiDifficulty);
     if (!lastAiInfo) {
       refs.aiDepth.textContent = "--";
       refs.aiNodes.textContent = "--";
       refs.aiElapsed.textContent = "--";
-      refs.aiPanelMeta.textContent =
-        "深度 " + Engine.AI_SEARCH_DEFAULTS.maxDepth +
-        " · " + formatInteger(Engine.AI_SEARCH_DEFAULTS.nodeLimit) +
-        " 节点上限";
+      refs.aiPanelMeta.textContent = gameMode === GAME_MODE_PVP
+        ? "双人对弈不启用 AI 搜索"
+        : "深度 " + difficulty.maxDepth +
+          " · " + formatInteger(difficulty.nodeLimit) +
+          " 节点上限";
       return;
     }
 
@@ -1039,7 +1442,11 @@
     } else {
       reason = winnerName + "吃光了对方全部棋子。";
     }
-    if (state.winner === state.humanColor) {
+    if (gameMode === GAME_MODE_PVP) {
+      reason += "双人对弈结束，" + winnerName + "获胜。";
+    } else if (gameMode === GAME_MODE_AIAI) {
+      reason += winnerName + " AI 赢得本局。";
+    } else if (state.winner === state.humanColor) {
       reason += "你执" + colorChinese(state.humanColor) + "，本局获胜。";
     } else {
       reason += "你执" + colorChinese(state.humanColor) + "，本局落败。";
@@ -1061,7 +1468,10 @@
     refs.resultOverlay.dataset.color = winnerClass;
     refs.resultEmblem.className = "result-emblem " + winnerClass;
     refs.resultEmblem.textContent = state.winner === RED ? "R" : "B";
-    refs.resultTitle.textContent = colorChinese(state.winner) + "获胜";
+    refs.resultTitle.textContent =
+      colorChinese(state.winner) +
+      (gameMode === GAME_MODE_AIAI ? " AI" : "") +
+      "获胜";
     refs.resultReason.textContent = resultReasonText();
 
     if (becomingVisible) {
@@ -1091,6 +1501,7 @@
       return false;
     }
     var mover = state.board.currentPlayer;
+    pushUndoSnapshot();
     var result = Engine.applyGameMove(state, {
       fromRow: move.fromRow,
       fromCol: move.fromCol,
@@ -1098,6 +1509,7 @@
       toCol: move.toCol
     });
     if (!result.ok) {
+      undoStack.pop();
       if (aiInfo) {
         showToast("计算机走子失败：" + result.error, "error");
       }
@@ -1118,12 +1530,12 @@
       );
     } else {
       announce(
-        (mover === state.humanColor ? "你" : "计算机") +
+        actionActorLabel(mover) +
         "移动 " + result.move.pieceNumber + " 号棋子，" +
         coordLabel(result.move.fromRow, result.move.fromCol) + " 到 " +
         coordLabel(result.move.toRow, result.move.toCol) + "。"
       );
-      if (state.board.currentPlayer !== state.humanColor) {
+      if (isCurrentAiTurn()) {
         scheduleAiTurn();
       }
     }
@@ -1191,6 +1603,7 @@
     if (!canHumanRoll()) {
       return;
     }
+    pushUndoSnapshot();
     var token = asyncGeneration;
     isRolling = true;
     resetInteraction();
@@ -1204,7 +1617,7 @@
         token !== asyncGeneration ||
         !state ||
         state.phase !== WAIT_ROLL ||
-        state.board.currentPlayer !== state.humanColor
+        !isHumanControlledColor(state.board.currentPlayer)
       ) {
         return;
       }
@@ -1212,6 +1625,7 @@
       var rolled = Engine.rollDice(state);
       isRolling = false;
       if (!rolled) {
+        undoStack.pop();
         showToast("掷骰失败，请重试。", "error");
         renderAll();
         return;
@@ -1219,28 +1633,94 @@
       writeAutosave();
       renderAll();
 
+      var active = state.board.currentPlayer;
       var allowed = Engine.collectAllowedNumbers(
         state.board,
-        state.humanColor,
+        active,
         state.dice
       );
       var suffix = allowed.length === 1
         ? "请移动 " + allowed[0] + " 号棋子。"
         : "可选 " + allowed.join(" 或 ") + " 号棋子。";
-      announce("掷出 " + rolled + " 点。" + suffix);
+      announce(
+        actionActorLabel(active) + "掷出 " + rolled + " 点。" + suffix
+      );
     }, ROLL_DELAY_MS);
   }
 
-  function finishAiSearch(token) {
+  function detachAiWorker() {
+    if (!aiWorker) {
+      return;
+    }
+    var worker = aiWorker;
+    aiWorker = null;
+    worker.onmessage = null;
+    worker.onerror = null;
+    try {
+      worker.terminate();
+    } catch (error) {
+      // The stale request is already detached by asyncGeneration.
+    }
+  }
+
+  function aiSearchMatches(token, requestId) {
+    return Boolean(
+      token === asyncGeneration &&
+      requestId === aiRequestSerial &&
+      state &&
+      state.phase === WAIT_MOVE &&
+      isCurrentAiTurn()
+    );
+  }
+
+  function failAiSearch(token, requestId, message) {
     if (
       token !== asyncGeneration ||
-      !state ||
-      state.phase !== WAIT_MOVE ||
-      state.board.currentPlayer === state.humanColor
+      requestId !== aiRequestSerial
     ) {
-      aiThinking = false;
-      if (state) {
-        renderAll();
+      return;
+    }
+    detachAiWorker();
+    aiThinking = false;
+    if (state) {
+      renderAll();
+    }
+    showToast(
+      "计算机搜索失败：" + (message || "未知错误"),
+      "error"
+    );
+  }
+
+  function applyAiSearchResult(token, requestId, search) {
+    if (!aiSearchMatches(token, requestId)) {
+      if (token === asyncGeneration) {
+        aiThinking = false;
+        if (state) {
+          renderAll();
+        }
+      }
+      return false;
+    }
+    if (!search || !search.move) {
+      failAiSearch(token, requestId, "没有找到合法落点。");
+      return false;
+    }
+
+    aiThinking = false;
+    if (!playMove(search.move, search)) {
+      renderAll();
+      return false;
+    }
+    return true;
+  }
+
+  function runSyncAiSearch(token, requestId) {
+    if (!aiSearchMatches(token, requestId)) {
+      if (token === asyncGeneration) {
+        aiThinking = false;
+        if (state) {
+          renderAll();
+        }
       }
       return;
     }
@@ -1251,36 +1731,117 @@
         state.board,
         state.board.currentPlayer,
         state.dice,
-        Engine.AI_SEARCH_DEFAULTS
+        Engine.aiDifficultyConfig(aiDifficulty)
       );
     } catch (error) {
-      aiThinking = false;
-      renderAll();
-      showToast(
-        "计算机搜索失败：" + (error && error.message ? error.message : "未知错误"),
-        "error"
+      failAiSearch(
+        token,
+        requestId,
+        error && error.message ? error.message : "未知错误"
       );
       return;
     }
+    applyAiSearchResult(token, requestId, search);
+  }
 
-    if (!search || !search.move) {
-      aiThinking = false;
-      renderAll();
-      showToast("计算机没有找到合法落点。", "error");
+  function finishAiSearch(token) {
+    if (
+      token !== asyncGeneration ||
+      !state ||
+      state.phase !== WAIT_MOVE ||
+      !isCurrentAiTurn()
+    ) {
+      if (token === asyncGeneration) {
+        aiThinking = false;
+        if (state) {
+          renderAll();
+        }
+      }
       return;
     }
 
-    aiThinking = false;
-    if (!playMove(search.move, search)) {
-      renderAll();
+    aiRequestSerial += 1;
+    var requestId = aiRequestSerial;
+    var config = Engine.aiDifficultyConfig(aiDifficulty);
+
+    if (aiWorkerUnavailable || typeof Worker !== "function") {
+      runSyncAiSearch(token, requestId);
+      return;
+    }
+
+    var worker;
+    try {
+      worker = new Worker("./ai-worker.js");
+    } catch (error) {
+      aiWorkerUnavailable = true;
+      runSyncAiSearch(token, requestId);
+      return;
+    }
+
+    aiWorker = worker;
+    var settled = false;
+
+    function fallbackToSync() {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      detachAiWorker();
+      if (token !== asyncGeneration || requestId !== aiRequestSerial) {
+        return;
+      }
+      aiWorkerUnavailable = true;
+      runSyncAiSearch(token, requestId);
+    }
+
+    worker.onmessage = function (event) {
+      if (settled) {
+        return;
+      }
+      var response = event.data || {};
+      if (response.id !== requestId) {
+        return;
+      }
+      settled = true;
+      detachAiWorker();
+      if (response.ok && response.result && response.result.move) {
+        applyAiSearchResult(token, requestId, response.result);
+      } else {
+        failAiSearch(
+          token,
+          requestId,
+          response.error || "没有找到合法落点。"
+        );
+      }
+    };
+
+    worker.onerror = function (event) {
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      fallbackToSync();
+    };
+
+    try {
+      worker.postMessage({
+        type: "search",
+        id: requestId,
+        cells: Array.from(state.board.cells),
+        color: state.board.currentPlayer,
+        dice: state.dice,
+        config: config
+      });
+    } catch (error) {
+      fallbackToSync();
     }
   }
 
-  function scheduleAiTurn() {
+  function scheduleAiTurn(options) {
+    var scheduleOptions = options || {};
     if (
       !state ||
       state.phase === GAME_OVER ||
-      state.board.currentPlayer === state.humanColor ||
+      !isCurrentAiTurn() ||
       aiThinking ||
       pendingTimer !== null ||
       pendingFrame !== null ||
@@ -1288,9 +1849,17 @@
     ) {
       return;
     }
+    if (
+      gameMode === GAME_MODE_AIAI &&
+      aiPaused &&
+      !scheduleOptions.allowPaused
+    ) {
+      return;
+    }
 
     var token = asyncGeneration;
     var phase = state.phase;
+    var timing = currentAiTiming();
     aiThinking = true;
     renderAll();
 
@@ -1303,7 +1872,7 @@
         if (
           !state ||
           state.phase !== WAIT_ROLL ||
-          state.board.currentPlayer === state.humanColor
+          !isCurrentAiTurn()
         ) {
           aiThinking = false;
           if (state) {
@@ -1312,19 +1881,30 @@
           return;
         }
 
+        var active = state.board.currentPlayer;
+        pushUndoSnapshot();
         var rolled = Engine.rollDice(state);
         aiThinking = false;
-        if (rolled) {
-          writeAutosave();
-        }
-        renderAll();
-        if (rolled) {
-          announce("计算机掷出 " + rolled + " 点。");
-          scheduleAiTurn();
-        } else {
+        if (!rolled) {
+          undoStack.pop();
+          renderAll();
           showToast("计算机掷骰失败。", "error");
+          return;
         }
-      }, AI_ROLL_DELAY_MS);
+
+        writeAutosave();
+        renderAll();
+        announce(actionActorLabel(active) + "掷出 " + rolled + " 点。");
+
+        if (
+          scheduleOptions.singleStep &&
+          gameMode === GAME_MODE_AIAI &&
+          aiPaused
+        ) {
+          return;
+        }
+        scheduleAiTurn();
+      }, timing.rollDelay);
       return;
     }
 
@@ -1332,8 +1912,11 @@
       var startAiMove = function () {
         pendingTimer = window.setTimeout(function () {
           pendingTimer = null;
+          if (token !== asyncGeneration) {
+            return;
+          }
           finishAiSearch(token);
-        }, AI_PAINT_DELAY_MS);
+        }, timing.paintDelay);
       };
 
       if (document.hidden) {
@@ -1350,14 +1933,16 @@
     }
   }
 
-  function startNewGame(humanColor, humanLayout) {
-    var layout = layoutCopy(humanLayout);
-    if (!isLayoutPermutation(layout)) {
-      layout = [1, 2, 3, 4, 5, 6];
-    }
+  function startNewGame(options) {
+    var settings = normalizedGameSettings(options);
+    var humanLayout = settings.humanColor === RED
+      ? settings.redLayout.slice()
+      : settings.blueLayout.slice();
     var nextState = Engine.createNewGame({
-      humanColor: humanColor,
-      humanLayout: layout
+      humanColor: settings.humanColor,
+      humanLayout: humanLayout,
+      redLayout: settings.redLayout,
+      blueLayout: settings.blueLayout
     });
     if (!nextState) {
       showToast("无法创建新对局，请检查布局设置。", "error");
@@ -1365,15 +1950,28 @@
     }
 
     cancelAsyncTasks();
+    gameMode = settings.gameMode;
+    aiDifficulty = settings.aiDifficulty;
+    aiSpeed = settings.aiSpeed;
+    aiPaused = false;
     state = nextState;
-    currentHumanLayout = layout.slice();
+    undoStack = [];
     lastAiInfo = null;
+    syncCurrentLayouts();
     resetInteraction();
     writeAutosave();
     renderAll();
-    announce(
-      "新对局开始。你执" + colorChinese(humanColor) + "，红方先行。"
-    );
+
+    var announcement;
+    if (gameMode === GAME_MODE_PVP) {
+      announcement = "新对局开始。红蓝双方轮流操作，红方先行。";
+    } else if (gameMode === GAME_MODE_AIAI) {
+      announcement = "新对局开始。红蓝 AI 自动对弈，红方先行。";
+    } else {
+      announcement =
+        "新对局开始。你执" + colorChinese(state.humanColor) + "，红方先行。";
+    }
+    announce(announcement);
     scheduleAiTurn();
     return true;
   }
@@ -1382,7 +1980,40 @@
     if (!state) {
       return;
     }
-    startNewGame(state.humanColor, currentHumanLayout);
+    startNewGame({
+      gameMode: gameMode,
+      aiDifficulty: aiDifficulty,
+      aiSpeed: aiSpeed,
+      humanColor: state.humanColor,
+      redLayout: layoutFromStateColor(state, RED),
+      blueLayout: layoutFromStateColor(state, BLUE)
+    });
+  }
+
+  function undoMove() {
+    var targetIndex = findUndoTargetIndex();
+    if (targetIndex < 0) {
+      showToast("当前没有可悔棋的步骤。", "error");
+      return false;
+    }
+
+    var snapshot = undoStack[targetIndex];
+    cancelAsyncTasks();
+    undoStack.splice(targetIndex);
+    state = cloneStateSnapshot(snapshot);
+    if (gameMode === GAME_MODE_AIAI) {
+      aiPaused = true;
+    }
+    lastAiInfo = null;
+    syncCurrentLayouts();
+    resetInteraction();
+    writeAutosave();
+    renderAll();
+    announce(
+      "已悔棋，回到第 " + state.turnNumber + " 回合，" +
+      actionActorLabel(state.board.currentPlayer) + "行动。"
+    );
+    return true;
   }
 
   function exportSave() {
@@ -1437,7 +2068,9 @@
 
       cancelAsyncTasks();
       state = loaded;
-      syncCurrentHumanLayout();
+      aiPaused = false;
+      undoStack = [];
+      syncCurrentLayouts();
       lastAiInfo = null;
       resetInteraction();
       writeAutosave();
@@ -1473,6 +2106,24 @@
     }
   }
 
+  function selectedDialogMode() {
+    for (var i = 0; i < gameModeInputs.length; i += 1) {
+      if (gameModeInputs[i].checked) {
+        return normalizeGameMode(gameModeInputs[i].value);
+      }
+    }
+    return GAME_MODE_PVE;
+  }
+
+  function selectedDialogDifficulty() {
+    for (var i = 0; i < aiDifficultyInputs.length; i += 1) {
+      if (aiDifficultyInputs[i].checked) {
+        return normalizeAiDifficulty(aiDifficultyInputs[i].value);
+      }
+    }
+    return "standard";
+  }
+
   function selectedDialogColor() {
     for (var i = 0; i < humanColorInputs.length; i += 1) {
       if (humanColorInputs[i].checked) {
@@ -1482,14 +2133,39 @@
     return RED;
   }
 
+  function selectedDialogLayout() {
+    return selectedDialogColor() === BLUE
+      ? dialogBlueLayout
+      : dialogRedLayout;
+  }
+
+  function setSelectedDialogLayout(layout) {
+    var next = layoutCopy(layout);
+    if (selectedDialogColor() === BLUE) {
+      dialogBlueLayout = next;
+    } else {
+      dialogRedLayout = next;
+    }
+  }
+
+  function ensureDialogLayouts() {
+    if (!isLayoutPermutation(dialogRedLayout)) {
+      dialogRedLayout = [1, 2, 3, 4, 5, 6];
+    }
+    if (!isLayoutPermutation(dialogBlueLayout)) {
+      dialogBlueLayout = fixedLayout(BLUE);
+    }
+  }
+
   function renderLayoutSlots() {
-    var humanColor = selectedDialogColor();
-    var region = Engine.initialRegion(humanColor);
+    var activeColor = selectedDialogColor();
+    var region = Engine.initialRegion(activeColor);
+    var activeLayout = selectedDialogLayout();
     var fragment = document.createDocumentFragment();
 
     for (var i = 0; i < region.length; i += 1) {
       var position = region[i];
-      var number = dialogLayout[i];
+      var number = activeLayout[i];
       var coord = coordLabel(position.row, position.col);
 
       var button = document.createElement("button");
@@ -1522,28 +2198,49 @@
     refs.layoutSlots.replaceChildren(fragment);
   }
 
+  function previewDialogLayouts() {
+    var mode = selectedDialogMode();
+    var selectedColor = selectedDialogColor();
+    var redLayout;
+    var blueLayout;
+
+    if (mode === GAME_MODE_PVP) {
+      redLayout = dialogRedLayout;
+      blueLayout = dialogBlueLayout;
+    } else if (mode === GAME_MODE_AIAI) {
+      redLayout = fixedLayout(RED);
+      blueLayout = fixedLayout(BLUE);
+    } else {
+      redLayout = selectedColor === RED
+        ? dialogRedLayout
+        : fixedLayout(RED);
+      blueLayout = selectedColor === BLUE
+        ? dialogBlueLayout
+        : fixedLayout(BLUE);
+    }
+
+    return {
+      red: layoutCopy(redLayout),
+      blue: layoutCopy(blueLayout)
+    };
+  }
+
   function renderPreview() {
-    var humanColor = selectedDialogColor();
-    var computerColor = humanColor === RED ? BLUE : RED;
-    var humanRegion = Engine.initialRegion(humanColor);
-    var computerRegion = Engine.initialRegion(computerColor);
-    var computerLayout = Engine.layoutDecode(Engine.chooseLayout(computerColor)) ||
-      [1, 2, 3, 4, 5, 6];
+    var layouts = previewDialogLayouts();
+    var redRegion = Engine.initialRegion(RED);
+    var blueRegion = Engine.initialRegion(BLUE);
     var redTarget = Engine.targetCorner(RED);
     var blueTarget = Engine.targetCorner(BLUE);
     var piecesByIndex = {};
 
     for (var i = 0; i < Engine.PIECE_COUNT; i += 1) {
-      var humanSign = humanColor === RED ? 1 : -1;
-      piecesByIndex[humanRegion[i].index] = {
-        color: humanColor,
-        number: dialogLayout[i],
-        sign: humanSign
+      piecesByIndex[redRegion[i].index] = {
+        color: RED,
+        number: layouts.red[i]
       };
-      piecesByIndex[computerRegion[i].index] = {
-        color: computerColor,
-        number: computerLayout[i],
-        sign: computerColor === RED ? 1 : -1
+      piecesByIndex[blueRegion[i].index] = {
+        color: BLUE,
+        number: layouts.blue[i]
       };
     }
 
@@ -1577,26 +2274,79 @@
       }
     }
     refs.previewBoard.replaceChildren(fragment);
-    refs.previewCode.textContent = "布局 " + padThree(
-      Engine.layoutEncode(dialogLayout)
-    );
+    refs.previewCode.textContent =
+      "布局 " + padThree(Engine.layoutEncode(layouts.red)) +
+      " / " + padThree(Engine.layoutEncode(layouts.blue));
   }
 
   function renderNewGameDialog() {
-    if (!isLayoutPermutation(dialogLayout)) {
-      dialogLayout = [1, 2, 3, 4, 5, 6];
+    ensureDialogLayouts();
+    var mode = selectedDialogMode();
+    var selectedColor = selectedDialogColor();
+
+    refs.sideSection.hidden = mode === GAME_MODE_AIAI;
+    refs.difficultySection.hidden = mode === GAME_MODE_PVP;
+    refs.layoutEditor.hidden = mode === GAME_MODE_AIAI;
+
+    if (mode === GAME_MODE_PVE) {
+      refs.sideLegend.textContent = "执子阵营";
+      refs.redSideHint.textContent = selectedColor === RED
+        ? "人员执子 · 先手"
+        : "计算机执子 · 先手";
+      refs.blueSideHint.textContent = selectedColor === BLUE
+        ? "人员执子 · 后手"
+        : "计算机执子 · 后手";
+      refs.layoutLegend.textContent = "人员方出发区编号布局";
+      refs.layoutNote.textContent =
+        selectedColor === RED
+          ? "当前编辑你执红方的六个出发位；蓝方计算机固定使用布局 " +
+            padThree(Engine.chooseLayout(BLUE)) + "。"
+          : "当前编辑你执蓝方的六个出发位；红方计算机固定使用布局 " +
+            padThree(Engine.chooseLayout(RED)) + "。";
+    } else if (mode === GAME_MODE_PVP) {
+      refs.sideLegend.textContent = "当前编辑阵营";
+      refs.redSideHint.textContent = "编辑红方布局 · 先手";
+      refs.blueSideHint.textContent = "编辑蓝方布局 · 后手";
+      refs.layoutLegend.textContent = selectedColor === BLUE
+        ? "蓝方出发区编号布局"
+        : "红方出发区编号布局";
+      refs.layoutNote.textContent =
+        "红蓝双方可分别设置六个出发位；选择重复编号时会自动交换。";
     }
+
+    if (mode === GAME_MODE_AIAI) {
+      refs.difficultyNote.textContent =
+        "红蓝双方 AI 使用相同难度和固定布局：红方 " +
+        padThree(Engine.chooseLayout(RED)) + "，蓝方 " +
+        padThree(Engine.chooseLayout(BLUE)) + "。";
+    } else {
+      refs.difficultyNote.textContent =
+        "难度会直接改变期望搜索的深度、节点预算与时间上限。";
+    }
+
     renderLayoutSlots();
     renderPreview();
   }
 
   function openNewGameDialog() {
-    var humanColor = state ? state.humanColor : RED;
-    humanColorInputs.forEach(function (input) {
-      input.checked = Number(input.value) === humanColor;
+    var initialColor = (
+      gameMode === GAME_MODE_PVE && state
+    ) ? state.humanColor : RED;
+
+    gameModeInputs.forEach(function (input) {
+      input.checked = normalizeGameMode(input.value) === gameMode;
     });
-    dialogLayout = layoutCopy(currentHumanLayout);
-    dialogOriginalLayout = dialogLayout.slice();
+    aiDifficultyInputs.forEach(function (input) {
+      input.checked = normalizeAiDifficulty(input.value) === aiDifficulty;
+    });
+    humanColorInputs.forEach(function (input) {
+      input.checked = Number(input.value) === initialColor;
+    });
+
+    dialogRedLayout = layoutFromStateColor(state, RED);
+    dialogBlueLayout = layoutFromStateColor(state, BLUE);
+    dialogOriginalRedLayout = dialogRedLayout.slice();
+    dialogOriginalBlueLayout = dialogBlueLayout.slice();
     renderNewGameDialog();
     openDialog(refs.newGameDialog);
   }
@@ -1609,49 +2359,66 @@
     ) {
       return;
     }
-    var currentNumber = dialogLayout[slotIndex];
+    var layout = selectedDialogLayout().slice();
+    var currentNumber = layout[slotIndex];
     var nextNumber = currentNumber === Engine.PIECE_COUNT
       ? 1
       : currentNumber + 1;
-    var otherIndex = dialogLayout.indexOf(nextNumber);
+    var otherIndex = layout.indexOf(nextNumber);
     if (otherIndex >= 0 && otherIndex !== slotIndex) {
-      dialogLayout[otherIndex] = currentNumber;
+      layout[otherIndex] = currentNumber;
     }
-    dialogLayout[slotIndex] = nextNumber;
+    layout[slotIndex] = nextNumber;
+    setSelectedDialogLayout(layout);
     renderNewGameDialog();
   }
 
   function shuffleDialogLayout() {
-    var previous = dialogLayout.join(",");
-    var shuffled = dialogLayout.slice();
-    for (var i = shuffled.length - 1; i > 0; i -= 1) {
+    var layout = selectedDialogLayout().slice();
+    var previous = layout.join(",");
+    for (var i = layout.length - 1; i > 0; i -= 1) {
       var j = Math.floor(Math.random() * (i + 1));
-      var temp = shuffled[i];
-      shuffled[i] = shuffled[j];
-      shuffled[j] = temp;
+      var temp = layout[i];
+      layout[i] = layout[j];
+      layout[j] = temp;
     }
-    if (shuffled.join(",") === previous) {
-      var first = shuffled[0];
-      shuffled[0] = shuffled[1];
-      shuffled[1] = first;
+    if (layout.join(",") === previous) {
+      var first = layout[0];
+      layout[0] = layout[1];
+      layout[1] = first;
     }
-    dialogLayout = shuffled;
+    setSelectedDialogLayout(layout);
     renderNewGameDialog();
   }
 
   function submitNewGameForm(event) {
     event.preventDefault();
-    var humanColor = selectedDialogColor();
-    if (!isLayoutPermutation(dialogLayout)) {
+    ensureDialogLayouts();
+    if (
+      !isLayoutPermutation(dialogRedLayout) ||
+      !isLayoutPermutation(dialogBlueLayout)
+    ) {
       showToast("布局必须由 1 至 6 号各出现一次。", "error");
       return;
     }
-    var layout = dialogLayout.slice();
+    var settings = normalizedGameSettings({
+      gameMode: selectedDialogMode(),
+      aiDifficulty: selectedDialogDifficulty(),
+      aiSpeed: aiSpeed,
+      humanColor: selectedDialogColor(),
+      redLayout: dialogRedLayout,
+      blueLayout: dialogBlueLayout
+    });
     closeDialog(refs.newGameDialog);
-    startNewGame(humanColor, layout);
+    startNewGame(settings);
   }
 
   function restoreInitialState() {
+    var meta = readStoredMeta();
+    gameMode = meta ? meta.gameMode : GAME_MODE_PVE;
+    aiDifficulty = meta ? meta.aiDifficulty : "standard";
+    aiSpeed = meta ? meta.aiSpeed : "normal";
+
     var stored = readStoredSave();
     var hadCorruptSave = false;
     if (stored) {
@@ -1663,24 +2430,34 @@
         removeStoredSave();
       }
     }
-    if (!state) {
-      state = Engine.createNewGame({
-        humanColor: RED,
-        humanLayout: [1, 2, 3, 4, 5, 6]
-      });
-      currentHumanLayout = [1, 2, 3, 4, 5, 6];
+
+    if (state) {
+      aiPaused = false;
+      undoStack = [];
+      lastAiInfo = null;
+      syncCurrentLayouts();
+      resetInteraction();
+      renderAll();
+      writeAutosave();
+      scheduleAiTurn();
     } else {
-      syncCurrentHumanLayout();
+      var settings = normalizedGameSettings({
+        gameMode: gameMode,
+        aiDifficulty: aiDifficulty,
+        aiSpeed: aiSpeed,
+        humanColor: meta ? meta.humanColor : RED,
+        redLayout: meta ? meta.redLayout : null,
+        blueLayout: meta ? meta.blueLayout : null
+      });
+      if (!startNewGame(settings)) {
+        showToast("初始化对局失败，请刷新页面重试。", "error");
+        return;
+      }
     }
 
-    lastAiInfo = null;
-    resetInteraction();
-    renderAll();
-    writeAutosave();
     if (hadCorruptSave) {
       showToast("本地自动存档无效，已开始新对局。", "error");
     }
-    scheduleAiTurn();
   }
 
   function bindEvents() {
@@ -1699,6 +2476,52 @@
       refs.fileInput.value = "";
       importSaveFromFile(file);
     });
+    refs.undoButton.addEventListener("click", undoMove);
+
+    refs.aiPauseButton.addEventListener("click", function () {
+      if (
+        gameMode !== GAME_MODE_AIAI ||
+        !state ||
+        state.phase === GAME_OVER
+      ) {
+        return;
+      }
+      if (aiPaused) {
+        aiPaused = false;
+        renderAll();
+        announce("AI 对弈已继续。");
+        scheduleAiTurn();
+      } else {
+        aiPaused = true;
+        cancelAsyncTasks();
+        renderAll();
+        announce("AI 对弈已暂停。");
+      }
+    });
+
+    refs.aiStepButton.addEventListener("click", function () {
+      if (
+        gameMode !== GAME_MODE_AIAI ||
+        !aiPaused ||
+        !state ||
+        state.phase === GAME_OVER
+      ) {
+        return;
+      }
+      scheduleAiTurn({
+        allowPaused: true,
+        singleStep: true
+      });
+    });
+
+    refs.aiSpeedSelect.addEventListener("change", function () {
+      aiSpeed = normalizeAiSpeed(refs.aiSpeedSelect.value);
+      persistRuntimeMeta();
+      renderAll();
+      announce("AI 对弈节奏已调整为" +
+        refs.aiSpeedSelect.options[refs.aiSpeedSelect.selectedIndex].text +
+        "。");
+    });
 
     refs.newGameForm.addEventListener("submit", submitNewGameForm);
     refs.closeNewGameButton.addEventListener("click", function () {
@@ -1711,6 +2534,12 @@
     humanColorInputs.forEach(function (input) {
       input.addEventListener("change", renderNewGameDialog);
     });
+    gameModeInputs.forEach(function (input) {
+      input.addEventListener("change", renderNewGameDialog);
+    });
+    aiDifficultyInputs.forEach(function (input) {
+      input.addEventListener("change", renderNewGameDialog);
+    });
 
     refs.layoutSlots.addEventListener("click", function (event) {
       var button = event.target.closest(".layout-slot");
@@ -1720,12 +2549,17 @@
       cycleLayoutSlot(Number(button.dataset.slot));
     });
     refs.defaultLayoutButton.addEventListener("click", function () {
-      dialogLayout = [1, 2, 3, 4, 5, 6];
+      setSelectedDialogLayout(
+        selectedDialogColor() === BLUE
+          ? fixedLayout(BLUE)
+          : [1, 2, 3, 4, 5, 6]
+      );
       renderNewGameDialog();
     });
     refs.randomLayoutButton.addEventListener("click", shuffleDialogLayout);
     refs.resetDialogButton.addEventListener("click", function () {
-      dialogLayout = dialogOriginalLayout.slice();
+      dialogRedLayout = dialogOriginalRedLayout.slice();
+      dialogBlueLayout = dialogOriginalBlueLayout.slice();
       renderNewGameDialog();
     });
 
@@ -1747,6 +2581,51 @@
     refs.helpDialog.addEventListener("click", function (event) {
       if (event.target === refs.helpDialog) {
         closeDialog(refs.helpDialog);
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        refs.newGameDialog.open ||
+        refs.helpDialog.open
+      ) {
+        return;
+      }
+      var target = event.target;
+      if (
+        target &&
+        typeof target.closest === "function" &&
+        target.closest("input, textarea, select, button, [contenteditable='true']")
+      ) {
+        return;
+      }
+
+      var key = String(event.key || "").toLowerCase();
+      if (key === "enter") {
+        if (canHumanRoll()) {
+          event.preventDefault();
+          beginHumanRoll();
+        }
+      } else if (key === "u") {
+        if (canUndo()) {
+          event.preventDefault();
+          undoMove();
+        }
+      } else if (key === "n") {
+        event.preventDefault();
+        openNewGameDialog();
+      } else if (key === "s") {
+        if (state && state.phase !== GAME_OVER) {
+          event.preventDefault();
+          exportSave();
+        }
+      } else if (key === "l") {
+        event.preventDefault();
+        refs.fileInput.click();
       }
     });
   }

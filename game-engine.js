@@ -13,6 +13,9 @@
   var LAYOUT_COUNT = 720;
   var COLOR_RED = 0;
   var COLOR_BLUE = 1;
+  var GAME_MODE_PVE = "pve";
+  var GAME_MODE_PVP = "pvp";
+  var GAME_MODE_AIAI = "aiai";
 
   var PHASE_IDLE = -1;
   var PHASE_WAIT_ROLL = 0;
@@ -30,6 +33,29 @@
   var AI_SEARCH_NODE_LIMIT = 300000;
   var AI_TIME_LIMIT_SECONDS = 0.60;
   var AI_MAX_SEARCH_DEPTH = 12;
+  var AI_DIFFICULTIES = Object.freeze({
+    easy: Object.freeze({
+      key: "easy",
+      label: "入门",
+      maxDepth: 2,
+      nodeLimit: 25000,
+      timeLimitSeconds: 0.12
+    }),
+    standard: Object.freeze({
+      key: "standard",
+      label: "标准",
+      maxDepth: 4,
+      nodeLimit: AI_SEARCH_NODE_LIMIT,
+      timeLimitSeconds: AI_TIME_LIMIT_SECONDS
+    }),
+    hard: Object.freeze({
+      key: "hard",
+      label: "挑战",
+      maxDepth: 5,
+      nodeLimit: 700000,
+      timeLimitSeconds: 1.10
+    })
+  });
 
   var AI_WEIGHT_KEYS = [
     "piece_base",
@@ -521,6 +547,8 @@
     var computerLayout;
     var redLayout;
     var blueLayout;
+    var redCode;
+    var blueCode;
 
     if (humanColor !== COLOR_RED && humanColor !== COLOR_BLUE) {
       return null;
@@ -535,12 +563,31 @@
     if (!computerLayout) {
       return null;
     }
-    if (humanColor === COLOR_RED) {
+    if (Array.isArray(settings.redLayout)) {
+      redCode = layoutEncode(settings.redLayout);
+      if (redCode < 0) {
+        return null;
+      }
+      redLayout = settings.redLayout.slice();
+    } else if (humanColor === COLOR_RED) {
+      redCode = humanCode;
       redLayout = humanLayout.slice();
-      blueLayout = computerLayout;
     } else {
+      redCode = computerCode;
       redLayout = computerLayout;
+    }
+    if (Array.isArray(settings.blueLayout)) {
+      blueCode = layoutEncode(settings.blueLayout);
+      if (blueCode < 0) {
+        return null;
+      }
+      blueLayout = settings.blueLayout.slice();
+    } else if (humanColor === COLOR_BLUE) {
+      blueCode = humanCode;
       blueLayout = humanLayout.slice();
+    } else {
+      blueCode = computerCode;
+      blueLayout = computerLayout;
     }
 
     state = stateInit();
@@ -552,18 +599,28 @@
     state.dice = 0;
     state.winner = -1;
     state.turnNumber = 1;
-    state.redLayoutCode = humanColor === COLOR_RED
-      ? humanCode
-      : computerCode;
-    state.blueLayoutCode = humanColor === COLOR_BLUE
-      ? humanCode
-      : computerCode;
+    state.redLayoutCode = redCode;
+    state.blueLayoutCode = blueCode;
     state.history = [{
       kind: "start",
       player: humanColor,
       turn: 0
     }];
     return state;
+  }
+
+  function aiDifficultyConfig(value) {
+    var key = Object.prototype.hasOwnProperty.call(AI_DIFFICULTIES, value)
+      ? value
+      : "standard";
+    var source = AI_DIFFICULTIES[key];
+    return {
+      key: source.key,
+      label: source.label,
+      maxDepth: source.maxDepth,
+      nodeLimit: source.nodeLimit,
+      timeLimitSeconds: source.timeLimitSeconds
+    };
   }
 
   function setDice(state, dice) {
@@ -1438,6 +1495,9 @@
     LAYOUT_COUNT: LAYOUT_COUNT,
     COLOR_RED: COLOR_RED,
     COLOR_BLUE: COLOR_BLUE,
+    GAME_MODE_PVE: GAME_MODE_PVE,
+    GAME_MODE_PVP: GAME_MODE_PVP,
+    GAME_MODE_AIAI: GAME_MODE_AIAI,
     PHASE_IDLE: PHASE_IDLE,
     PHASE_WAIT_ROLL: PHASE_WAIT_ROLL,
     PHASE_WAIT_MOVE: PHASE_WAIT_MOVE,
@@ -1456,6 +1516,8 @@
       nodeLimit: AI_SEARCH_NODE_LIMIT,
       timeLimitSeconds: AI_TIME_LIMIT_SECONDS
     }),
+    AI_DIFFICULTIES: AI_DIFFICULTIES,
+    aiDifficultyConfig: aiDifficultyConfig,
     pieceColor: pieceColor,
     pieceNumber: pieceNumber,
     colorName: colorName,
