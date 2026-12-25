@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>爱恩斯坦棋 · 对弈实验室</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./game.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand-lockup" href="./game.html" aria-label="爱恩斯坦棋对弈实验室">
+          <span class="brand-mark" aria-hidden="true">
+            <i></i><i></i><i></i>
+            <i></i><i></i><i></i>
+          </span>
+          <span class="brand-copy">
+            <span class="eyebrow">EINSTEIN TACTICAL BOARD</span>
+            <strong>爱恩斯坦棋 · 对弈实验室</strong>
+          </span>
+        </a>
+        <nav class="topbar-actions" aria-label="页面导航">
+          <button class="topbar-button" id="helpButton" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+            </svg>
+            <span>规则帮助</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <section class="hud-band" aria-label="对局概况">
+      <div class="hud-inner">
+        <div class="hud-player hud-red" id="redPanel">
+          <span class="player-token" aria-hidden="true">R</span>
+          <div class="player-copy">
+            <span class="player-label">红方 · <b id="redRole">人员</b></span>
+            <strong>存活 <span id="redSurvivors">6</span><i>/6</i></strong>
+          </div>
+        </div>
+
+        <div class="hud-turn">
+          <span class="eyebrow" id="turnEyebrow">RED TO MOVE</span>
+          <div class="hud-turn-main">
+            <i class="turn-dot" id="turnDot" aria-hidden="true"></i>
+            <strong id="turnHeadline">红方回合</strong>
+          </div>
+          <span class="hud-turn-phase" id="turnPhase">等待掷骰</span>
+        </div>
+
+        <div class="hud-player hud-blue" id="bluePanel">
+          <span class="player-token" aria-hidden="true">B</span>
+          <div class="player-copy">
+            <span class="player-label">蓝方 · <b id="blueRole">计算机</b></span>
+            <strong>存活 <span id="blueSurvivors">6</span><i>/6</i></strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <div class="game-layout">
+        <section class="board-column" aria-label="对弈棋盘">
+          <div class="board-frame">
+            <div class="board-topline">
+              <span class="board-plate">
+                <i aria-hidden="true"></i>
+                EINSTEIN / 5 × 5
+              </span>
+              <div class="board-meta">
+                <span id="matchTurn">第 1 回合</span>
+                <span class="meta-divider" aria-hidden="true"></span>
+                <span id="matchLayout">布局 000 / 566</span>
+              </div>
+            </div>
+
+            <div class="board-shell">
+              <div class="board-grid" id="boardGrid" role="group" aria-label="5×5 爱恩斯坦棋盘"></div>
+              <svg class="board-arrows" id="boardArrows" viewBox="0 0 500 500" aria-hidden="true">
+                <defs>
+                  <marker id="moveArrowHead" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+                    <path d="M0 0 L12 6 L0 12 Z"></path>
+                  </marker>
+                </defs>
+                <line id="moveArrowLine" x1="0" y1="0" x2="0" y2="0"></line>
+              </svg>
+
+              <div class="result-overlay" id="resultOverlay" hidden>
+                <div class="result-box" role="status" aria-live="assertive">
+                  <span class="result-emblem" id="resultEmblem" aria-hidden="true">R</span>
+                  <p class="section-kicker">MATCH COMPLETE</p>
+                  <h2 id="resultTitle">红方获胜</h2>
+                  <p class="result-reason" id="resultReason"></p>
+                  <div class="result-actions">
+                    <button class="btn btn-primary" id="rematchButton" type="button">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                        <path d="M3 3v5h5"></path>
+                      </svg>
+                      <span>同设置再战</span>
+                    </button>
+                    <button class="btn" id="resultNewGameButton" type="button">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 5v14"></path>
+                        <path d="M5 12h14"></path>
+                      </svg>
+                      <span>新局设置</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-caption">
+            <div class="status-line">
+              <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+              <strong id="liveStatus">等待掷骰</strong>
+            </div>
+            <div class="board-legend" aria-label="棋盘标记图例">
+              <span><i class="legend-swatch movable"></i>可动</span>
+              <span><i class="legend-swatch legal"></i>可落</span>
+              <span><i class="legend-swatch winning"></i>制胜</span>
+              <span><i class="legend-swatch last"></i>上一步</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="control-column" aria-label="对局控制">
+          <section class="panel turn-panel">
+            <div class="panel-head">
+              <div>
+                <p class="section-kicker">TURN CONTROL</p>
+                <h2>本回合</h2>
+              </div>
+              <span class="turn-pill" id="turnBadge" data-color="red">红方</span>
+            </div>
+
+            <div class="turn-body">
+              <div class="dice-zone">
+                <div class="dice-copy">
+                  <span>骰子点数</span>
+                  <strong id="diceLabel">待掷骰</strong>
+                  <small id="allowedText">等待本回合点数</small>
+                </div>
+                <div class="die is-empty" id="diceDie" role="img" aria-label="骰子尚未掷出">
+                  <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                  <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                  <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                  <span class="die-idle-mark" aria-hidden="true">?</span>
+                </div>
+              </div>
+
+              <div class="allowed-row" aria-live="polite">
+                <span class="allowed-caption">可选编号</span>
+                <div class="allowed-chips" id="allowedChips">
+                  <span class="allowed-placeholder">—</span>
+                </div>
+              </div>
+
+              <button class="btn btn-primary btn-wide" id="rollButton" type="button">
+                <svg class="btn-icon-dice" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                  <circle cx="8" cy="8" r="1"></circle>
+                  <circle cx="16" cy="8" r="1"></circle>
+                  <circle cx="12" cy="12" r="1"></circle>
+                  <circle cx="8" cy="16" r="1"></circle>
+                  <circle cx="16" cy="16" r="1"></circle>
+                </svg>
+                <svg class="btn-icon-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-6.2-8.56"></path>
+                </svg>
+                <span id="rollButtonText">掷骰</span>
+              </button>
+
+              <div class="turn-actions">
+                <button class="btn" id="newGameButton" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                    <path d="M9 3v18"></path>
+                    <path d="M3 9h6"></path>
+                    <path d="M3 15h6"></path>
+                  </svg>
+                  <span>新局</span>
+                </button>
+                <button class="btn" id="restartButton" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                    <path d="M3 3v5h5"></path>
+                  </svg>
+                  <span>重新开始</span>
+                </button>
+              </div>
+
+              <div class="storage-actions">
+                <button class="btn btn-subtle" id="saveButton" type="button" title="导出 einstein_save.txt">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <path d="m7 10 5 5 5-5"></path>
+                    <path d="M12 15V3"></path>
+                  </svg>
+                  <span>保存</span>
+                </button>
+                <button class="btn btn-subtle" id="loadButton" type="button" title="导入 einstein_save.txt">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <path d="m17 8-5-5-5 5"></path>
+                    <path d="M12 3v12"></path>
+                  </svg>
+                  <span>读取</span>
+                </button>
+                <input id="fileInput" type="file" accept=".txt,text/plain" hidden>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel history-panel">
+            <div class="panel-head compact">
+              <div>
+                <p class="section-kicker">MOVE LOG</p>
+                <h2>行棋记录</h2>
+              </div>
+              <span class="count-chip" id="moveCount">0 手</span>
+            </div>
+
+            <div class="last-move-band">
+              <span class="last-move-label">上一步</span>
+              <strong id="lastMoveContent">尚未行棋</strong>
+              <small id="lastMoveMeta">红方先行</small>
+            </div>
+
+            <ol class="move-list" id="moveList" aria-live="polite">
+              <li class="move-empty">对局开始后，行棋记录会显示在这里。</li>
+            </ol>
+          </section>
+
+          <details class="panel ai-panel" id="aiPanel">
+            <summary>
+              <span class="ai-summary-copy">
+                <span class="section-kicker">ENGINE</span>
+                <span class="panel-title">AI 搜索参数</span>
+              </span>
+              <span class="ai-summary-meta" id="aiPanelMeta">深度 4 · 300,000 节点上限</span>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"></path>
+              </svg>
+            </summary>
+            <div class="ai-body">
+              <div class="ai-stat-grid">
+                <div>
+                  <span>搜索深度</span>
+                  <strong id="aiDepth">--</strong>
+                </div>
+                <div>
+                  <span>搜索节点</span>
+                  <strong id="aiNodes">--</strong>
+                </div>
+                <div>
+                  <span>思考耗时</span>
+                  <strong id="aiElapsed">--</strong>
+                </div>
+              </div>
+              <div class="weight-heading">
+                <span>生产评估权重</span>
+                <small>Botzone 固定权重</small>
+              </div>
+              <div class="weight-grid" id="weightGrid"></div>
+            </div>
+          </details>
+        </aside>
+      </div>
+
+      <footer class="workspace-footer">
+        <span>Botzone EinStein 标准规则 · 固定权重期望搜索 AI</span>
+        <span id="autosaveStatus">本地自动存档</span>
+      </footer>
+    </main>
+  </div>
+
+  <dialog class="modal" id="newGameDialog" aria-labelledby="newGameTitle">
+    <form class="modal-card" id="newGameForm" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="section-kicker">NEW MATCH</p>
+          <h2 id="newGameTitle">新对局设置</h2>
+        </div>
+        <button class="icon-button" id="closeNewGameButton" type="button" aria-label="关闭新局设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <fieldset class="form-section">
+          <legend>执子阵营</legend>
+          <div class="side-picker">
+            <label class="side-option">
+              <input type="radio" name="humanColor" value="0" checked>
+              <span class="side-option-box">
+                <i class="mini-piece red" aria-hidden="true">R</i>
+                <span>
+                  <strong>红方</strong>
+                  <small>人员执子 · 先手</small>
+                </span>
+              </span>
+            </label>
+            <label class="side-option">
+              <input type="radio" name="humanColor" value="1">
+              <span class="side-option-box">
+                <i class="mini-piece blue" aria-hidden="true">B</i>
+                <span>
+                  <strong>蓝方</strong>
+                  <small>人员执子 · 后手</small>
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="layout-editor">
+          <fieldset class="form-section">
+            <legend>出发区编号布局</legend>
+            <p class="section-note">六个格子依次对应本方六个出发位置，选择重复编号时会自动交换。</p>
+            <div class="layout-slots" id="layoutSlots"></div>
+            <div class="layout-actions">
+              <button class="btn btn-compact" id="defaultLayoutButton" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12h18"></path>
+                  <path d="M3 6h18"></path>
+                  <path d="M3 18h18"></path>
+                </svg>
+                <span>默认布局</span>
+              </button>
+              <button class="btn btn-compact" id="randomLayoutButton" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m18 2 4 4-4 4"></path>
+                  <path d="m18 14 4 4-4 4"></path>
+                  <path d="M2 18h1.97a4 4 0 0 0 3.38-1.86l5.3-8.28A4 4 0 0 1 16.03 6H22"></path>
+                  <path d="M2 6h1.97a4 4 0 0 1 3.38 1.86l.7 1.1"></path>
+                  <path d="m15.4 15.03.6.94A4 4 0 0 0 19.38 18H22"></path>
+                </svg>
+                <span>随机布局</span>
+              </button>
+              <button class="btn btn-compact" id="resetDialogButton" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                </svg>
+                <span>重置</span>
+              </button>
+            </div>
+          </fieldset>
+
+          <div class="layout-preview">
+            <div class="preview-head">
+              <span>开局预览</span>
+              <strong id="previewCode">布局 000</strong>
+            </div>
+            <div class="mini-board" id="previewBoard" aria-label="选定布局的 5×5 预览棋盘"></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button class="btn" id="cancelNewGameButton" type="button">取消</button>
+        <button class="btn btn-primary" id="startGameButton" type="submit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m5 3 14 9-14 9V3z"></path>
+          </svg>
+          <span>开始对弈</span>
+        </button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal help-modal" id="helpDialog" aria-labelledby="helpTitle">
+    <div class="modal-card">
+      <header class="modal-head">
+        <div>
+          <p class="section-kicker">RULEBOOK</p>
+          <h2 id="helpTitle">规则与操作帮助</h2>
+        </div>
+        <button class="icon-button" id="closeHelpButton" type="button" aria-label="关闭规则帮助">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <div class="help-grid">
+          <section class="help-item">
+            <h3>棋盘与行棋方向</h3>
+            <p>棋盘为 5×5，红方先行。红方棋子每次向右、向下或向右下移动一格；蓝方棋子每次向左、向上或向左上移动一格。</p>
+          </section>
+          <section class="help-item">
+            <h3>骰子与选子</h3>
+            <p>掷出点数后，若场上存在同号棋子，则必须移动该棋子。若同号棋子已不存在，可选择小于骰子的最大存活编号，或大于骰子的最小存活编号。</p>
+          </section>
+          <section class="help-item">
+            <h3>吃子与占位</h3>
+            <p>每次只走一格，目标格即使已有棋子也可以进入；原棋子会被吃掉并替换。己方棋子和对方棋子都可以成为目标，吃子后不获得额外回合。</p>
+          </section>
+          <section class="help-item">
+            <h3>胜负判定</h3>
+            <p>红方抵达右下角 E5，或蓝方抵达左上角 A1，会立即获胜。将对方棋子全部吃光也会立即获胜；终局后不再切换行动方。</p>
+          </section>
+          <section class="help-item">
+            <h3>存档与续局</h3>
+            <p>对局进行中会自动写入浏览器本地存档，重新打开页面可继续。手动“保存”会导出 <code>einstein_save.txt</code>，“读取”可严格校验并恢复该格式。终局不可保存。</p>
+          </section>
+          <section class="help-item">
+            <h3>AI 引擎</h3>
+            <p>浏览器 AI 与 Botzone C 版使用相同的评估权重、局面评分和期望搜索。默认深度 4，节点上限 300,000，时间上限 0.6 秒，并优先选择直接制胜落点。</p>
+          </section>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button class="btn btn-primary" id="helpCloseFooter" type="button">关闭</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+  <div class="visually-hidden" id="liveRegion" aria-live="polite"></div>
+
+  <script src="./game-engine.js" defer></script>
+  <script src="./game.js" defer></script>
+</body>
+</html>
